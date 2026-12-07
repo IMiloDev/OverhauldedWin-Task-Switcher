@@ -1,6 +1,6 @@
 // ==WindhawkMod==
 // @id              overhaulded-desktop-grid
-// @name            Overhaulded-desktop-grid
+// @name            Overhaulded Desktop Grid
 // @description     Full-desktop invisible grid with proximity-based drop-cell illumination and a modern taskbar
 // @version         1.0.0
 // @author          IMiloDev
