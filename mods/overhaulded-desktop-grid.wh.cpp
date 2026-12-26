@@ -504,6 +504,8 @@ public:
 
     bool Update(POINT cursor, float blurAmount, float opacityMultiplier = 1.0f) {
         if (blurAmount < 0.5f) { Hide(); return true; }
+        // Fallback renderer: there is no GPU device to draw the blur with.
+        if (!g_d3dDevice || !g_compositionDevice) { Hide(); return false; }
         HMONITOR monitor = nullptr;
         RECT rect = {};
         int width = 0, height = 0, radius = 0;
@@ -3868,6 +3870,8 @@ DWORD WINAPI RenderThread(LPVOID) {
     ULONGLONG lastDiscovery = 0;
     bool discoverDesktop = true;
     ULONGLONG nextRendererAttempt = 0;
+    ULONGLONG nextEagerInitAttempt = 0;
+    constexpr ULONGLONG kEagerInitRetryMs = 60000;
     ULONGLONG nextPrewarmAttempt = 0;
     bool blurPrewarmed = false;
     ULONGLONG rendererIdleSince = 0;
@@ -3893,10 +3897,13 @@ DWORD WINAPI RenderThread(LPVOID) {
         const bool rendererBusy = g_dragActive.load() ||
             g_iconSettleActive.load() || g_cancelAnimationActive.load() ||
             g_blurDropFadeActive.load();
+        // Only the GPU renderer is kept warm. A fallback renderer goes through
+        // the idle release, so the GPU path gets retried.
+        const bool keepWarm = g_gpuRenderer && g_desktopBlurEnabled.load() &&
+            g_desktopGridEnabled.load();
         if (rendererBusy) {
             rendererIdleSince = 0;
-        } else if (g_rendererReady && !(g_desktopBlurEnabled.load() &&
-                       g_desktopGridEnabled.load())) {
+        } else if (g_rendererReady && !keepWarm) {
             if (!rendererIdleSince) rendererIdleSince = now;
             if (now - rendererIdleSince >= kRendererIdleReleaseMs) {
                 g_gridFrosted.ReleaseForIdle();
@@ -3920,13 +3927,17 @@ DWORD WINAPI RenderThread(LPVOID) {
 
         if (!rendererBusy && g_desktopBlurEnabled.load() &&
             g_desktopGridEnabled.load() && !g_rendererReady &&
-            now >= nextRendererAttempt) {
+            now >= nextEagerInitAttempt) {
             g_rendererReady = InitializeRenderer();
-            if (!g_rendererReady) nextRendererAttempt = now + 1000;
+            // Longer wait after a fallback, to avoid recreating D3D every few
+            // seconds (for example, when the screen exceeds the GPU limit).
+            if (!g_rendererReady || !g_gpuRenderer)
+                nextEagerInitAttempt = now + kEagerInitRetryMs;
             blurPrewarmed = false;
         }
 
-        if (!rendererBusy && g_rendererReady && g_desktopBlurEnabled.load() &&
+        if (!rendererBusy && g_rendererReady && g_gpuRenderer &&
+            g_desktopBlurEnabled.load() &&
             g_desktopGridEnabled.load() && !blurPrewarmed &&
             now >= nextPrewarmAttempt && g_desktopBlurAmount.load() >= 1) {
             POINT prewarmCursor = {};
@@ -4131,4 +4142,3 @@ void Wh_ModSettingsChanged() {
     LoadSettings();
     WakeRenderThread();
 }
- 
