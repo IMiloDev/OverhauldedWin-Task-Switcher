@@ -4131,3 +4131,4 @@ void Wh_ModSettingsChanged() {
     LoadSettings();
     WakeRenderThread();
 }
+ 
